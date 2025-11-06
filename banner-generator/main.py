@@ -1,10 +1,21 @@
 import argparse
 import os
 from PIL import Image
+from pathlib import Path
 
+BASE_MAP_WIDTH = 1300
+BASE_MAP_HEIGHT = 640
+BASE_MAP_BACKGROUND = "#797272"
 
-def create_banner_base( width=1300, height=640, color="#797272" ):
-    return Image.new( "RGB", (width, height), color )
+ASSET_PATH = "assets"
+ASSET_TARGET_WIDTH = 253
+ASSET_INITIAL_OFFSET_X = 19
+ASSET_INITIAL_OFFSET_Y = 0
+
+# The amount of banners that fit on a single map
+MAX_BANNERS_PER_MAP = 5
+
+OUTPUT_FOLDER = "output"
 
 def resize_image_keep_aspect(image, target_width):
     w, h = image.size
@@ -12,57 +23,59 @@ def resize_image_keep_aspect(image, target_width):
     new_height = int(h * scale)
     return image.resize((target_width, new_height), Image.Resampling.LANCZOS)
 
-def import_banner( base_image, banner_path, x_offset=19, y_offset=0, target_width=253 ):
-    """Importing overlay banner into base image"""
+def add_banner( map: Image, category: str, banner_path: str, banner_count: int ):
     if not os.path.exists( banner_path ):
-        raise FileNotFoundError(f"Banner image not found at {banner_path}")
+        raise FileNotFoundError(f"Unable to add {banner_path} becuase the file could not be found")
     
+    print(f"- ({banner_count}) Adding {banner_path} to map")
     banner_image = Image.open( banner_path ).convert( "RGBA" )
+    banner_image = resize_image_keep_aspect( banner_image, ASSET_TARGET_WIDTH )
 
-    banner_image = resize_image_keep_aspect( banner_image, target_width )
-
-    base = base_image.convert( "RGBA" )
-    base.paste( banner_image, (x_offset,y_offset), banner_image )
-
-    return base
-
-def generate(
-        width=1300,
-        height=640,
-        color="#797272",
-        banner_path=None,
-        output_path="banner.png",
-):
-    banner = create_banner_base(width, height, color)
-
-    if banner_path:
-        banner = import_banner( banner, banner_path )
+    # If there is no more space on this map, save it and start a new map
+    if( banner_count > 0 and (banner_count % MAX_BANNERS_PER_MAP) == 0):
+        print(f"- [!] No more space on this map, saving and creating a new one")
+        save_banner_map( map, category, banner_count )
+        map = new_banner_map()
     
-    banner.save( output_path )
-    print(f"Finished creating banner at {output_path}")
+    x_offset_multiplier = ( banner_count % MAX_BANNERS_PER_MAP ) # 0%5=0, 1%5=1, 2%5=2, 3%5=3, 4%5=4
+    x_offset = ASSET_INITIAL_OFFSET_X + (x_offset_multiplier * ASSET_TARGET_WIDTH)
 
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Generate a PNG banner file"
-    )
+    print(f"- Pasting {banner_path} at offset {x_offset}")
+    map.paste( banner_image, (x_offset, ASSET_INITIAL_OFFSET_Y), banner_image )
 
-    parser.add_argument("--width", type=int, default=1300, help="Banner width in pixels")
-    parser.add_argument("--height", type=int, default=640, help="Banner height in pixels")
-    parser.add_argument("--color", type=str, default="#797272", help="Background color (hex or name)")
-    parser.add_argument("--output", type=str, default="banner.png", help="Output file path")
-    parser.add_argument("--banner", type=str, help="Path to an overlay PNG to paste at x=19, y=0")
+    return map
 
-    return parser.parse_args()
+def save_banner_map( map: Image, category: str, banner_count: int ):
+    iteration = 1 if banner_count <= 5 else (banner_count // MAX_BANNERS_PER_MAP) # Determine the current iteration
+    banner_map_filename = f"{OUTPUT_FOLDER}/map_{category.lower()}_{iteration:02d}.png"
+    map.save( banner_map_filename )
+    print(f"- Saved map as {banner_map_filename}")
+
+def new_banner_map():
+    map = Image.new( "RGB", (BASE_MAP_WIDTH, BASE_MAP_HEIGHT), BASE_MAP_BACKGROUND )
+    map = map.convert( "RGBA" )
+    return map
+
+def generate( banner_path="assets" ):
+    # Load all the asset catagories into memory
+    assetCategories = Path( ASSET_PATH )
+    
+    for category in assetCategories.iterdir():
+        if category.is_dir():
+            print(f"Processing category: {category.name}")
+            map = new_banner_map()
+            banner_count = 0
+
+            for banner_file in category.glob( "*.png" ):
+                print(f"- Processing file: {banner_file.name}")
+                map = add_banner( map, category.name, banner_file, banner_count )
+                banner_count += 1
+            
+            save_banner_map( map, category.name, banner_count )
+            print(f"Done processing category {category.name}")
 
 def main():
-    args = parse_args()
-    generate(
-        args.width,
-        args.height,
-        args.color,
-        args.banner,
-        args.output
-    )
+    generate()
 
 if __name__ == "__main__":
     main()
